@@ -1,8 +1,10 @@
 
     :root { --vinho:#6f1416; --creme:#f6ebd6; --dourado:#c8a15e; --texto:#29201d; }
+    /* Cor do gradiente abaixo do carrossel; é trocada pela cor predominante da foto. */
+    @property --hero-accent { syntax:"<color>"; inherits:true; initial-value:#c8a15e; }
     * { box-sizing:border-box; }
     html { scroll-behavior:smooth; }
-    @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } }
+    @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } .hero { transition:none; } }
     body {
       margin:0; color:var(--texto); font-family:"Nunito",sans-serif;
       background:var(--creme);
@@ -51,29 +53,26 @@
     .button { display:inline-flex; justify-content:center; align-items:center; border:0; border-radius:8px; padding:12px 20px; color:#fff; background:var(--vinho); text-decoration:none; font-weight:800; }
     .button.gold { background:var(--dourado); color:#35100e; }
     .button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, .carousel:focus-visible { outline:3px solid var(--dourado); outline-offset:4px; }
-    .hero { position:relative; height:clamp(440px,46vw,640px); overflow:hidden; display:grid; place-items:center; text-align:center; padding:0 20px; background:#2a120a; }
+    /* Faixa vermelha com o nome da marca, entre a navbar e o carrossel. */
+    .hero-heading { padding:22px 20px; text-align:center; background:var(--vinho); }
+    .hero-heading h1 { margin:0; font-family:"Great Vibes",cursive; color:#fff; font-weight:400; font-size:clamp(48px,6vw,84px); line-height:1.1; text-shadow:0 2px 10px rgba(0,0,0,.35); }
+    .hero { --hero-accent:#c8a15e; position:relative; height:clamp(440px,46vw,640px); overflow:hidden; text-align:center; padding:0 20px; background:#2a120a; transition:--hero-accent .7s ease; }
+    /* Gradiente (em vez de borda) com a cor predominante da foto visível. */
+    .hero::after { content:""; position:absolute; left:0; right:0; bottom:0; z-index:3; height:clamp(6px,1vw,9px); pointer-events:none; background:linear-gradient(90deg, transparent 0%, var(--hero-accent) 18%, var(--hero-accent) 82%, transparent 100%); }
     .hero-slides { position:absolute; inset:0; z-index:0; overflow:hidden; }
-    .slide { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:1; transform:translateX(100%); visibility:hidden; }
-    /* A foto anterior fica parada e opaca atrás; a nova desliza por cima com fade suave,
-       então nunca aparece o fundo escuro (que causava o efeito de "piscar"). */
-    .slide.active { visibility:visible; z-index:2; transform:translateX(0); animation:hero-in .7s cubic-bezier(.35,0,.25,1) both; }
-    .slide.leaving { visibility:visible; z-index:1; transform:translateX(0); }
-    @keyframes hero-in { from { transform:translateX(100%); opacity:.55; } to { transform:translateX(0); opacity:1; } }
-    .hero::before { content:""; position:absolute; inset:0; background:rgba(40,18,10,.55); z-index:1; }
-    .hero-content { position:relative; z-index:2; color:#fff; text-shadow:0 2px 12px rgba(0,0,0,.5); }
-    .hero-arrow { position:absolute; z-index:3; top:50%; transform:translateY(-50%); }
-    .hero-arrow.prev { left:12px; } .hero-arrow.next { right:12px; }
-
-    /* Barrinha de progresso dos carrosséis (reinicia a cada troca de imagem) */
-    .carousel-timer { position:relative; height:4px; border-radius:999px; overflow:hidden; background:rgba(255,255,255,.3); }
-    .carousel-timer > span { display:block; width:100%; height:100%; border-radius:inherit; background:var(--dourado); transform-origin:left center; }
-    .carousel-timer.paused > span { background:#fff; }
-    .hero-timer { position:absolute; z-index:4; left:50%; translate:-50% 0; bottom:66px; width:min(200px,54%); box-shadow:0 1px 4px rgba(0,0,0,.35); }
-    .sp-timer { width:min(200px,54%); margin:2px auto 0; background:rgba(111,20,22,.16); }
-    .sp-timer.paused > span { background:var(--vinho); }
-    @media (max-width:480px) { .hero-timer { bottom:62px; } }
-    .hero h1 { font-family:"Great Vibes",cursive; color:#e5d5bc; font-weight:400; font-size:clamp(56px,8vw,98px); margin:0; }
-    .hero p { font-family:"Poppins",sans-serif; font-size:20px; max-width:390px; margin:18px auto; }
+    /* contain preserva a proporção e a resolução da foto, sem esticá-la. */
+    .slide { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; opacity:0; transform:translateX(-100%); transition:transform .8s cubic-bezier(.4,0,.2,1), opacity .45s ease; will-change:transform, opacity; }
+    .slide.active { z-index:2; opacity:1; transform:translateX(0); }
+    /* A foto anterior sai pela direita enquanto a nova entra pela esquerda,
+       criando o efeito de rotação contínua. */
+    .slide.leaving { z-index:1; opacity:1; transform:translateX(100%); }
+    .slide.waiting { z-index:0; opacity:0; transform:translateX(-100%); transition:none; }
+    .hero-caption { position:absolute; z-index:2; bottom:56px; left:50%; transform:translateX(-50%); width:min(520px,84vw); margin:0; color:#fff; font-family:"Poppins",sans-serif; font-size:18px; line-height:1.35; text-shadow:0 2px 10px rgba(0,0,0,.8); pointer-events:none; }
+    .carousel-dots { position:absolute; z-index:3; bottom:20px; left:50%; transform:translateX(-50%); display:flex; flex-wrap:wrap; justify-content:center; gap:9px; max-width:calc(100vw - 32px); }
+    .carousel-dots .dot { position:relative; width:14px; height:14px; padding:0; border:0; border-radius:50%; background:rgba(255,255,255,.55); cursor:pointer; overflow:hidden; }
+    .carousel-dots .dot-fill { display:block; width:0; height:100%; border-radius:inherit; background:var(--dourado); animation:dot-fill linear forwards; }
+    @keyframes dot-fill { from { width:0; } to { width:100%; } }
+    .carousel-dots .dot:focus-visible { outline:3px solid var(--dourado); outline-offset:3px; }
     .section { padding:64px 0; }
     .menu-empty { margin:48px auto; text-align:center; color:var(--vinho); font-family:"Cormorant",serif; font-size:26px; }
     .title-lines { display:flex; flex-direction:column; align-items:center; gap:7px; margin:0 0 14px; }
@@ -87,7 +86,7 @@
     .product { background:#fff; overflow:hidden; border-radius:6px; box-shadow:0 3px 12px rgba(70,20,20,.08); }
     .product img { display:block; width:100%; height:200px; object-fit:cover; background:#d7b580; }
     .product-content { padding:16px; }
-    .product h4 { font-size:16px; margin:0 0 8px; min-height:44px; }
+    .product h4 { font-size:16px; margin:0 0 8px; min-height:44px; overflow-wrap:anywhere; }
     .product-bottom { display:flex; gap:10px; align-items:center; justify-content:space-between; }
     .product button { padding:8px 12px; border-radius:20px; font-size:11px; }
     .specials { text-align:center; color:var(--vinho); border-top:1px solid #dbc7a7; border-bottom:1px solid #dbc7a7; }
@@ -114,22 +113,15 @@
     .status { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--vinho); color:#fff; padding:12px 20px; border-radius:8px; z-index:30; }
     .status:empty { display:none; }
     @media (max-width:900px) {
+      header { position:relative; }
       .grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .navigation { padding:18px 0; flex-direction:column; }
-      nav { justify-content:center; gap:14px; }
-      .about { grid-template-columns:1fr; gap:24px; }
-    }
-    @media (max-width:480px) {
-      .grid { gap:14px; }
-      .product img { height:150px; }
-      .product-content { padding:12px; }
-      .product-bottom { align-items:flex-start; flex-direction:column; }
-      nav a, nav .nav-link { font-size:13px; }
-      .carousel img { height:140px; }
+      .navigation { padding:14px 0; flex-direction:column; }
+      .brand img { height:56px; }
+      nav { justify-content:center; gap:12px; }
+      .about { grid-template-columns:1fr; gap:28px; }
+      .section { padding:52px 0; }
     }
   
-    .hero-arrow { width:40px; height:40px; padding:0; border:0; border-radius:50%; color:#fff; background:rgba(0,0,0,.45); font-size:24px; }
-    .hero-arrow:focus-visible { outline:3px solid var(--dourado); outline-offset:2px; }
     .field { display:block; margin-top:12px; font-weight:700; font-size:14px; }
     .field input { display:block; width:100%; margin-top:4px; padding:10px; border:1px solid #d9c8af; border-radius:6px; background:#fff; }
     .error { color:#a01010; font-weight:700; }
@@ -154,12 +146,12 @@
     .pill:disabled { opacity:.65; cursor:not-allowed; }
 
     .item-head { display:flex; align-items:center; gap:12px; }
+    .item-head > div { min-width:0; overflow-wrap:anywhere; }
     .thumb { width:56px; height:56px; flex:none; border-radius:12px; object-fit:cover; background:#d7b580; }
     .sp-wrap { position:relative; }
     .carousel { scrollbar-width:none; }
     .carousel::-webkit-scrollbar { display:none; }
-    .carousel img { width:280px; height:210px; object-fit:cover; }
-    .sp-wrap .hero-arrow { top:calc(50% - 16px); }
+    .carousel img { width:280px; height:210px; object-fit:contain; background:rgba(42,18,10,.18); }
     .sp-toggle { border:0; background:none; color:var(--vinho); text-decoration:underline; font-size:14px; }
     .sp-toggle:focus-visible { outline:3px solid var(--dourado); outline-offset:2px; }
     @media (max-width:480px) { .carousel img { width:220px; height:165px; } .thumb { width:48px; height:48px; } }
@@ -190,3 +182,64 @@
 
 .pix-qr { display:block; width:min(240px,100%); height:auto; margin:18px auto; }
 .pix-copy textarea { min-height:90px; overflow-wrap:anywhere; }
+
+/* ------------------------------------------------------------------ celular */
+@media (max-width:700px) {
+  .container { width:min(1100px,94%); }
+  .navigation { min-height:0; padding:11px 0; gap:10px; }
+  .brand img { height:48px; }
+  nav { display:grid; grid-template-columns:repeat(3,auto); justify-content:center; gap:10px 22px; width:100%; }
+  nav a, nav .nav-link { padding:6px 2px; font-size:14px; white-space:nowrap; }
+  nav .button { padding:9px 14px; font-size:12px; white-space:nowrap; }
+  section { scroll-margin-top:20px; }
+
+  .section { padding:40px 0; }
+  h2 { margin-bottom:24px; }
+  h3.category { font-size:clamp(30px,9vw,38px); margin:32px 0 20px; }
+  .hero { height:clamp(300px,76vw,420px); padding:0 12px; }
+  .hero-caption { bottom:58px; width:min(520px,90vw); font-size:14px; }
+  .carousel-dots { bottom:14px; gap:8px; }
+  .carousel-dots .dot { width:13px; height:13px; }
+  .grid { gap:16px; }
+  .product img { height:140px; }
+  .product h4 { font-size:14px; min-height:38px; }
+  .product-content { padding:12px; }
+  .about { gap:20px; }
+  .about p { line-height:1.7; }
+  .carousel img { width:240px; height:180px; }
+
+  .cart-page { padding:28px 0; }
+  .cart-panel { padding:20px 16px; border-radius:18px; }
+  .cart-title { font-size:28px; }
+  .cart-line { flex-wrap:wrap; align-items:flex-start; gap:10px 12px; }
+  .cart-line .item-head { flex:1 1 100%; }
+  .cart-line .quantity { margin-left:auto; }
+  .cart-line > strong { margin-left:auto; }
+  .pill { max-width:100%; white-space:normal; text-align:left; }
+
+  dialog { width:min(560px,calc(100vw - 24px)); max-height:calc(100dvh - 32px); padding:20px; }
+  .field input, .field textarea, .obs-input, .cart-item textarea { font-size:16px; }
+  .status { width:max-content; max-width:calc(100vw - 24px); text-align:center; }
+}
+
+@media (max-width:480px) {
+  .hero-heading { padding:14px 16px; }
+  .hero-heading h1 { font-size:clamp(38px,12vw,54px); }
+  .hero { height:clamp(280px,78vw,340px); }
+  .hero-caption { bottom:56px; font-size:13px; }
+  .grid { gap:12px; }
+  .product img { height:120px; }
+  .product-content { padding:10px; }
+  .product h4 { font-size:13px; min-height:36px; }
+  .product-bottom { flex-direction:column; align-items:stretch; gap:8px; }
+  .product button { width:100%; font-size:10px; padding:7px 9px; }
+  h2 { font-size:30px; }
+  .carousel img { width:200px; height:150px; }
+  .cart-panel { padding:18px 14px; }
+  .cart-title { font-size:24px; }
+  .quantity button { width:30px; height:30px; }
+  .schedule-mode { width:100%; }
+  .schedule-mode button { flex:1; padding:8px 10px; }
+  footer { padding:32px 0; }
+  footer .brand { font-size:28px; }
+}

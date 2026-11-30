@@ -244,3 +244,31 @@ button { cursor:pointer; }
 .addon-group h3 { margin:0; font-size:14px; color:var(--vinho); }
 .addon-group .small { font-size:12px; }
 .addon-groups .addon-list { max-height:none; overflow:visible; }
+
+/* Carrossel */
+.slide-add { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin-bottom:14px; }
+.slide-add .grow { flex:1; min-width:200px; font-size:13px; font-weight:700; }
+.slide-add .grow input, .slide-add select.product-pick { display:block; width:100%; margin-top:4px; padding:8px; border:1px solid #d9c8af; border-radius:6px; }
+.slide-add select.product-pick { background:#fff; font:inherit; }
+/* O input de arquivo fica invisível sobre o botão: clicar em qualquer ponto do
+   botão abre o seletor (o CSS antigo só valia dentro de `.box`). */
+.slide-add .file-btn { position:relative; display:inline-flex; align-items:center; justify-content:center; padding:11px 16px; border-radius:8px; cursor:pointer; white-space:nowrap; }
+.slide-add .file-btn:focus-within { outline:3px solid var(--vinho); outline-offset:2px; }
+.slide-add input.file-input { position:absolute; inset:0; width:100% !important; height:100% !important; padding:0 !important; border:0 !important; opacity:0; cursor:pointer; }
+.slide-list > li { align-items:flex-start; }
+.slide-list > li.off { opacity:.55; }
+.slide-list > li > img { width:160px; height:100px; border-radius:8px; }
+.slide-edit { flex:1; min-width:180px; }
+.slide-edit label { display:block; font-size:13px; font-weight:700; }
+.slide-edit label input { display:block; width:100%; margin-top:4px; padding:8px; border:1px solid #d9c8af; border-radius:6px; }
+.slide-edit .row { margin-top:8px; }
+.slide-actions { display:flex; gap:2px; }
+
+/* Exclusão lógica de produtos e ocultação de pedidos no relatório */
+.pcard { position:relative; }
+.pcard.hidden-product { opacity:.5; }
+.pcard .remove { position:absolute; top:8px; right:8px; border:0; border-radius:8px; padding:4px 8px; background:#fff; color:#a01010; font-weight:800; cursor:pointer; }
+.bulk-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0 0 12px; }
+.bulk-bar .muted { margin-right:auto; }
+.sheet td.actions-cell, .sheet th.actions-cell { text-align:center; }
+.report-off { padding:2px 8px; border-radius:999px; background:#ede3d0; color:#6b5a52; font-size:11px; font-weight:800; }

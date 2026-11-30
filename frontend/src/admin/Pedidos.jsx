@@ -41,7 +41,7 @@ function CancelDialog({ order, onClose, onConfirm }) {
   );
 }
 
-function Ticket({ o, onClose, onSet, onCancel, busy }) {
+function Ticket({ o, onClose, onSet, onCancel, onTabHide, busy }) {
   return (
     <aside className="ticket" aria-label={`Pedido ${o.id}`}>
       <div className="ticket-top">
@@ -50,6 +50,7 @@ function Ticket({ o, onClose, onSet, onCancel, busy }) {
       </div>
       <p className="ticket-meta">{when(o.created_at)}</p>
       {o.status === "cancelado" && <p className="cancel-note" role="status">Pedido cancelado. {o.cancel_loss ? "O custo foi contado como prejuízo." : "Nenhum custo foi contado."}</p>}
+      {o.hidden_from_orders && <p className="cancel-note" role="status">Excluído da aba Pedidos. Continua no relatório administrativo.</p>}
       <dl className="client">
         <div><dt>Cliente</dt><dd>{o.customer_name}</dd></div>
         <div><dt>Telefone</dt><dd><a href={`https://wa.me/55${o.customer_phone.replace(/^55/, "")}`} target="_blank" rel="noreferrer">{phoneFmt(o.customer_phone)}</a></dd></div>
@@ -86,22 +87,39 @@ function Ticket({ o, onClose, onSet, onCancel, busy }) {
           <button type="button" className="green" disabled={busy} onClick={() => onSet(o, "concluido")}>Concluir pedido</button>
           <button type="button" className="danger-btn wide" disabled={busy} onClick={() => onCancel(o)}>Cancelar pedido</button>
         </>
-      ) : <button type="button" className="link" disabled={busy} onClick={() => onSet(o, "novo")}>Reabrir pedido</button>}
+      ) : <div className="row">
+        <button type="button" className="link" disabled={busy} onClick={() => onSet(o, "novo")}>Reabrir pedido</button>
+        <button type="button" className="link" disabled={busy} onClick={() => onTabHide(o, !o.hidden_from_orders)}>
+          {o.hidden_from_orders ? "Restaurar na aba" : "Excluir da aba"}
+        </button>
+      </div>}
     </aside>
   );
 }
 
 export default function Pedidos({ onAuthError }) {
   const [view, setView] = useState("open");
+  const [showHidden, setShowHidden] = useState(false);
   const [data, setData] = useState(null);
   const [openId, setOpenId] = useState(null);
   const [cancelOrder, setCancelOrder] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(""), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
   const fail = useCallback(e => (e.status === 401 ? onAuthError() : setError(e.message)), [onAuthError]);
 
-  const load = useCallback(() => api(`/orders?status=${view}`).then(d => { setData(d); setError(""); }).catch(fail), [view, fail]);
-  useEffect(() => { setData(null); setOpenId(null); load(); }, [view]);
+  const load = useCallback(
+    () => api(`/orders?status=${view}&hidden=${showHidden ? "hidden" : "visible"}`)
+      .then(d => { setData(d); setError(""); })
+      .catch(fail),
+    [view, showHidden, fail],
+  );
+  useEffect(() => { setData(null); setOpenId(null); load(); }, [view, showHidden]);
   useEffect(() => {
     let socket;
     let retryTimer;
@@ -152,6 +170,40 @@ export default function Pedidos({ onAuthError }) {
     setBusy(false);
   }
 
+  async function setTabHidden(o, hidden) {
+    setBusy(true);
+    try {
+      await api(`/orders/${o.id}/tab`, { method: "PATCH", body: { hidden } });
+      setError("");
+      setOpenId(id => (id === o.id ? null : id));
+      await load();
+      setToast(hidden ? `Pedido #${o.id} excluído da aba Pedidos.` : `Pedido #${o.id} restaurado na aba Pedidos.`);
+    } catch (e) { fail(e); }
+    setBusy(false);
+  }
+
+  async function excludeAll(hidden) {
+    const label = view === "done" ? "concluídos" : "cancelados";
+    const message = hidden
+      ? `Excluir da aba Pedidos todos os pedidos ${label}? Eles continuam no relatório administrativo.`
+      : `Restaurar todos os pedidos ${label} na aba Pedidos?`;
+    if (!window.confirm(message)) return;
+    setBusy(true);
+    try {
+      const result = await api("/orders/tab-exclude-all", {
+        method: "POST",
+        body: { status: view === "done" ? "concluido" : "cancelado", hidden },
+      });
+      setError("");
+      setOpenId(null);
+      await load();
+      setToast(result.updated
+        ? `${result.updated} pedido(s) ${hidden ? "excluído(s) da aba Pedidos" : "restaurado(s) na aba Pedidos"}.`
+        : `Nenhum pedido para ${hidden ? "excluir" : "restaurar"}.`);
+    } catch (e) { fail(e); }
+    setBusy(false);
+  }
+
   const orders = data?.orders || [];
   const current = orders.find(o => o.id === openId);
 
@@ -159,12 +211,32 @@ export default function Pedidos({ onAuthError }) {
     <>
       <h1 className="title">Pedidos</h1>
       <div className="seg" role="group" aria-label="Filtrar pedidos">
-        {VIEWS.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}{data ? ` (${data.counts[id]})` : ""}</button>)}
+        {VIEWS.map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={view === id}
+            onClick={() => { if (id !== view) { setShowHidden(false); setView(id); } }}>
+            {label}{data ? ` (${(showHidden ? data.hidden_counts?.[id] : data.counts[id]) ?? 0})` : ""}
+          </button>
+        ))}
       </div>
+      {view !== "open" && <div className="bulk-bar">
+        <span className="muted">
+          {showHidden
+            ? "Pedidos excluídos apenas da aba. Eles continuam no relatório administrativo."
+            : "A exclusão remove o pedido apenas desta aba; ele continua no relatório administrativo."}
+        </span>
+        <button type="button" className="link" disabled={busy} onClick={() => setShowHidden(v => !v)}>
+          {showHidden ? "Voltar à lista" : `Mostrar excluídos (${data?.hidden_counts?.[view] ?? 0})`}
+        </button>
+        <button type="button" className={showHidden ? "gold" : "danger-btn"} disabled={busy || !orders.length} onClick={() => excludeAll(!showHidden)}>
+          {showHidden ? "Restaurar todos os " : "Excluir todos os "}
+          {view === "done" ? "concluídos" : "cancelados"}
+        </button>
+      </div>}
       {error && <p className="error" role="alert">{error}</p>}
+      {toast && <p className="success" role="status">{toast}</p>}
       <div className={"orders" + (current ? " with-ticket" : "")}>
         <section className="panel orders-list" aria-label="Lista de pedidos" aria-live="polite">
-          {!data ? <p className="muted">Carregando...</p> : orders.length === 0 ? <p className="muted">{EMPTY[view]}</p> : (
+          {!data ? <p className="muted">Carregando...</p> : orders.length === 0 ? <p className="muted">{showHidden ? "Nenhum pedido excluído da aba." : EMPTY[view]}</p> : (
             <ul>
               {orders.map(o => (
                 <li key={o.id} className={o.id === openId ? "active" : ""}>
@@ -178,6 +250,7 @@ export default function Pedidos({ onAuthError }) {
                         {o.delivery_type ? ` · ${deliveryLabel(o.delivery_type)}` : ""}
                         {o.delivery_at ? ` · agendado ${when(o.delivery_at)}` : ""}
                         {o.status === "cancelado" && o.cancel_loss ? " · prejuízo registrado" : ""}
+                        {o.hidden_from_orders ? " · excluído da aba" : ""}
                       </span>
                     </span>
                     {isScheduled(o) && <span className="order-badge">Agendado</span>}
@@ -188,14 +261,19 @@ export default function Pedidos({ onAuthError }) {
                         <button type="button" className="green" disabled={busy} onClick={() => setStatus(o, "concluido")}>Concluir pedido</button>
                         <button type="button" className="danger-btn" disabled={busy} onClick={() => setCancelOrder(o)}>Cancelar</button>
                       </>
-                    ) : <button type="button" className="link" disabled={busy} onClick={() => setStatus(o, "novo")}>Reabrir</button>}
+                    ) : <>
+                      <button type="button" className="link" disabled={busy} onClick={() => setStatus(o, "novo")}>Reabrir</button>
+                      {showHidden
+                        ? <button type="button" className="link" disabled={busy} onClick={() => setTabHidden(o, false)}>Restaurar</button>
+                        : <button type="button" className="link danger" disabled={busy} onClick={() => setTabHidden(o, true)}>Excluir</button>}
+                    </>}
                   </span>
                 </li>
               ))}
             </ul>
           )}
         </section>
-        {current && <Ticket o={current} busy={busy} onClose={() => setOpenId(null)} onSet={setStatus} onCancel={setCancelOrder} />}
+        {current && <Ticket o={current} busy={busy} onClose={() => setOpenId(null)} onSet={setStatus} onCancel={setCancelOrder} onTabHide={setTabHidden} />}
       </div>
       {cancelOrder && <CancelDialog order={cancelOrder} onClose={() => setCancelOrder(null)} onConfirm={(o, lost) => setStatus(o, "cancelado", lost)} />}
     </>

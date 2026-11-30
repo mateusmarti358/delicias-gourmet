@@ -5,10 +5,11 @@ import Produtos from "./Produtos.jsx";
 import Pedidos from "./Pedidos.jsx";
 import Administrativo from "./Administrativo.jsx";
 import Categorias from "./Categorias.jsx";
+import Carrossel from "./Carrossel.jsx";
 
 const fold = s => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const DAYS = [["SEG", 1, "Segunda-feira"], ["TER", 2, "Terça-feira"], ["QUA", 3, "Quarta-feira"], ["QUI", 4, "Quinta-feira"], ["SEX", 5, "Sexta-feira"], ["SAB", 6, "Sábado"], ["DOM", 0, "Domingo"]];
-const TABS = ["Pedidos", "Empresa", "Categorias", "Produtos", "Administrativo"];
+const TABS = ["Pedidos", "Empresa", "Categorias", "Produtos", "Carrossel", "Administrativo"];
 
 function Login({ onLogin }) {
   const [form, setForm] = useState({ username: "", password: "" });
@@ -181,7 +182,7 @@ export default function Admin() {
         </nav>
       </header>
       <main className={"wrap" + (tab === "Administrativo" ? " wide" : "")}>
-        {tab === "Empresa" ? <Empresa onAuthError={() => setUser(null)} /> : tab === "Produtos" ? <Produtos onAuthError={() => setUser(null)} /> : tab === "Pedidos" ? <Pedidos onAuthError={() => setUser(null)} /> : tab === "Categorias" ? <Categorias onAuthError={() => setUser(null)} /> : tab === "Administrativo" ? <Administrativo onAuthError={() => setUser(null)} /> : (
+        {tab === "Empresa" ? <Empresa onAuthError={() => setUser(null)} /> : tab === "Produtos" ? <Produtos onAuthError={() => setUser(null)} /> : tab === "Pedidos" ? <Pedidos onAuthError={() => setUser(null)} /> : tab === "Categorias" ? <Categorias onAuthError={() => setUser(null)} /> : tab === "Carrossel" ? <Carrossel onAuthError={() => setUser(null)} /> : tab === "Administrativo" ? <Administrativo onAuthError={() => setUser(null)} /> : (
           <><h1 className="title">{tab}</h1><p className="muted">Esta área ainda será desenvolvida.</p></>
         )}
       </main>

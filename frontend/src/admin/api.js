@@ -41,11 +41,18 @@ function extensaoDeImagemValida(file) {
   return /^image\/(jpeg|png|webp)$/.test(file.type);
 }
 
-function criarCanvasReduzido(bmp, maxLado) {
-  const k = Math.min(1, maxLado / Math.max(bmp.width, bmp.height));
+function criarCanvasReduzido(bmp, maxLado, minWidth = 0, minHeight = 0) {
+  let k = Math.min(1, maxLado / Math.max(bmp.width, bmp.height));
+  // Não reduz abaixo do mínimo aceito: imagens muito largas (ou altas) mantêm
+  // as duas dimensões dentro do limite.
+  const minK = Math.max(
+    minWidth ? minWidth / bmp.width : 0,
+    minHeight ? minHeight / bmp.height : 0,
+  );
+  k = Math.min(1, Math.max(k, minK));
   const c = document.createElement("canvas");
-  c.width = Math.round(bmp.width * k);
-  c.height = Math.round(bmp.height * k);
+  c.width = Math.ceil(bmp.width * k);
+  c.height = Math.ceil(bmp.height * k);
 
   return c;
 }
@@ -68,14 +75,28 @@ async function armazenarImagemNoServidorDeManeiraTenebrosa(c) {
   return r;
 }
 
-// Reduz a foto no navegador (lado maior 1200 px, JPEG) e envia ao servidor. Devolve { image }.
-export async function uploadImage(file) {
+// Reduz a foto no navegador (lado maior 1200 px por padrão, JPEG) e envia ao
+// servidor. `minWidth`/`minHeight` recusam fotos menores antes do envio.
+// Devolve { image }.
+export async function uploadImage(file, {
+  minWidth = 0,
+  minHeight = 0,
+  maxSide = 1200,
+} = {}) {
   if (!extensaoDeImagemValida(file))
     throw new Error("Use uma foto JPG, PNG ou WebP.");
 
   const bmp = await obterImagemBitmap(file);
 
-  const c = criarCanvasReduzido(bmp, 1200);
+  if (bmp.width < minWidth || bmp.height < minHeight) {
+    bmp.close?.();
+    throw new Error(
+      `A imagem deve ter pelo menos ${minWidth}x${minHeight} pixels ` +
+      `(enviada: ${bmp.width}x${bmp.height}).`,
+    );
+  }
+
+  const c = criarCanvasReduzido(bmp, maxSide, minWidth, minHeight);
 
   desenharImagemNoCanvas(c, bmp);
 

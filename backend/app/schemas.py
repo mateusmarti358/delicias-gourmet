@@ -76,6 +76,7 @@ class ProductIn(BaseModel):
     image: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
     featured: bool = False
+    special: bool = False
 
 
 class ProductPatchIn(BaseModel):
@@ -108,6 +109,39 @@ class AddonPatchIn(BaseModel):
 class OrderStatusIn(BaseModel):
     status: Literal["novo", "concluido", "cancelado"]
     loss: bool = False
+
+
+class CarouselIn(BaseModel):
+    carousel: Literal["hero", "specials"]
+    image: str = Field(min_length=1, max_length=255)
+    caption: str | None = Field(default=None, max_length=120)
+    sort: int | None = Field(default=None, ge=0, le=9999)
+    active: bool = True
+
+
+class CarouselPatchIn(BaseModel):
+    carousel: Literal["hero", "specials"] | None = None
+    image: str | None = Field(default=None, min_length=1, max_length=255)
+    caption: str | None = Field(default=None, max_length=120)
+    sort: int | None = Field(default=None, ge=0, le=9999)
+    active: bool | None = None
+
+
+class ReportExcludedIn(BaseModel):
+    excluded: bool
+
+
+class BulkReportIn(BaseModel):
+    status: Literal["concluido", "cancelado"]
+
+
+class OrdersHiddenIn(BaseModel):
+    hidden: bool
+
+
+class BulkOrdersHiddenIn(BaseModel):
+    status: Literal["concluido", "cancelado"]
+    hidden: bool = True
 
 
 class HoursUpdateIn(BaseModel):

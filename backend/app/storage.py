@@ -105,6 +105,79 @@ def sniff_image(data: bytes) -> str | None:
     return None
 
 
+def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Lê largura/altura do cabeçalho SOF de um JPEG."""
+    sof_markers = set(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+    pos, size = 2, len(data)
+    while pos + 3 < size:
+        if data[pos] != 0xFF:
+            pos += 1
+            continue
+        while pos < size and data[pos] == 0xFF:
+            pos += 1
+        if pos >= size:
+            return None
+        marker = data[pos]
+        pos += 1
+        if marker == 0x00:
+            continue
+        if marker == 0xDA:  # início dos dados comprimidos, sem SOF
+            return None
+        if marker == 0xD8 or marker == 0xD9 or 0xD0 <= marker <= 0xD7:
+            continue
+        if pos + 2 > size:
+            return None
+        length = int.from_bytes(data[pos : pos + 2], "big")
+        if length < 2 or pos + length > size:
+            return None
+        if marker in sof_markers and length >= 7:
+            height = int.from_bytes(data[pos + 3 : pos + 5], "big")
+            width = int.from_bytes(data[pos + 5 : pos + 7], "big")
+            return (width, height) if width and height else None
+        pos += length
+    return None
+
+
+def _webp_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Lê largura/altura dos formatos VP8, VP8L e VP8X."""
+    if len(data) < 30:
+        return None
+    chunk = data[12:16]
+    if chunk == b"VP8X":
+        width = int.from_bytes(data[24:27], "little") + 1
+        height = int.from_bytes(data[27:30], "little") + 1
+    elif chunk == b"VP8 ":
+        if data[23:26] != b"\x9d\x01\x2a":
+            return None
+        width = int.from_bytes(data[26:28], "little") & 0x3FFF
+        height = int.from_bytes(data[28:30], "little") & 0x3FFF
+    elif chunk == b"VP8L":
+        if data[20] != 0x2F:
+            return None
+        bits = int.from_bytes(data[21:25], "little")
+        width = (bits & 0x3FFF) + 1
+        height = ((bits >> 14) & 0x3FFF) + 1
+    else:
+        return None
+    return (width, height) if width and height else None
+
+
+def image_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Dimensões em pixels de JPG/PNG/WebP, sem depender de bibliotecas externas."""
+    extension = sniff_image(data)
+    if extension == "png":
+        if len(data) < 24 or data[12:16] != b"IHDR":
+            return None
+        width = int.from_bytes(data[16:20], "big")
+        height = int.from_bytes(data[20:24], "big")
+        return (width, height) if width and height else None
+    if extension == "jpg":
+        return _jpeg_dimensions(data)
+    if extension == "webp":
+        return _webp_dimensions(data)
+    return None
+
+
 async def put_image(data: bytes, extension: str) -> str:
     if not await ensure_bucket(retries=5, delay=1.0):
         raise StorageError("object storage indisponível")

@@ -23,6 +23,7 @@ export default defineConfig({
       // Fotos de produtos ficam no SeaweedFS e a API as serve em /assets/uploads.
       "/assets/uploads": target,
     },
+    allowedHosts: ["sophisticated-orbit-publishers-rules.trycloudflare.com"]
   },
   build: { rollupOptions: { input: { main: "index.html", admin: "admin.html" } } },
 });

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import timezone
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import and_, delete, func, or_, select, update
@@ -18,6 +18,7 @@ from ..models import (
     Addon,
     BusinessHour,
     Category,
+    CarouselImage,
     Order,
     OrderItem,
     OrderItemAddon,
@@ -29,13 +30,19 @@ from ..realtime import orders_ws
 from ..schemas import (
     AddonIn,
     AddonPatchIn,
+    BulkOrdersHiddenIn,
+    BulkReportIn,
+    CarouselIn,
+    CarouselPatchIn,
     CategoryIn,
     CategoryPatchIn,
     HoursUpdateIn,
     LoginIn,
     OrderStatusIn,
+    OrdersHiddenIn,
     ProductIn,
     ProductPatchIn,
+    ReportExcludedIn,
 )
 from ..security import (
     COOKIE_NAME,
@@ -45,6 +52,10 @@ from ..security import (
 )
 
 settings = get_settings()
+
+# Tamanho mínimo das fotos do carrossel principal (largura x altura).
+CAROUSEL_MIN_WIDTH = 900
+CAROUSEL_MIN_HEIGHT = 300
 
 # Login/logout não exigem sessão; o resto do painel exige.
 auth_router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -325,6 +336,8 @@ def _product_payload(
         "stock": product.stock,
         "description": product.description,
         "featured": product.featured,
+        "special": product.special,
+        "deleted_at": _to_iso(product.deleted_at),
         "addons": addon_links,
         "addonIds": [a["addon_id"] for a in addon_links],
         "stats": {
@@ -335,11 +348,13 @@ def _product_payload(
     }
 
 
-async def _admin_products(session: AsyncSession) -> list[dict]:
-    products = list(
-        (await session.scalars(select(Product).order_by(Product.sort, Product.id)))
-        .all()
-    )
+async def _admin_products(
+    session: AsyncSession, include_deleted: bool = False
+) -> list[dict]:
+    query = select(Product).order_by(Product.sort, Product.id)
+    if not include_deleted:
+        query = query.where(Product.deleted_at.is_(None))
+    products = list((await session.scalars(query)).all())
 
     links: dict[int, list[dict]] = defaultdict(list)
     for product_id, addon_id, price_cents, cost_cents, priced, addon_name in (
@@ -430,6 +445,25 @@ async def _validate_image(image: str | None) -> str | None:
     return image
 
 
+async def _validate_carousel_dimensions(image: str) -> None:
+    """Garante o tamanho mínimo das fotos usadas no carrossel principal."""
+    try:
+        body, _content_type = await storage.get_image(image)
+    except storage.StorageError:
+        raise HTTPException(400, "Envie a foto novamente.")
+    dimensions = storage.image_dimensions(body)
+    if dimensions is None:
+        raise HTTPException(400, "Não foi possível ler as dimensões da imagem.")
+    width, height = dimensions
+    if width < CAROUSEL_MIN_WIDTH or height < CAROUSEL_MIN_HEIGHT:
+        raise HTTPException(
+            400,
+            "A imagem do carrossel principal deve ter pelo menos "
+            f"{CAROUSEL_MIN_WIDTH}x{CAROUSEL_MIN_HEIGHT} pixels "
+            f"(enviada: {width}x{height}).",
+        )
+
+
 async def _validate_addon_ids(session: AsyncSession, addon_ids: list[int]) -> list[int]:
     addon_ids = list(dict.fromkeys(addon_ids))
     if not addon_ids:
@@ -463,8 +497,10 @@ async def _resolve_category(session: AsyncSession, payload: ProductIn) -> Catego
 
 
 @router.get("/products")
-async def admin_products(session: AsyncSession = Depends(get_session)):
-    return await _admin_products(session)
+async def admin_products(
+    include_deleted: bool = False, session: AsyncSession = Depends(get_session)
+):
+    return await _admin_products(session, include_deleted=include_deleted)
 
 
 @router.post("/products", status_code=201)
@@ -491,6 +527,7 @@ async def create_product(
         available=payload.available,
         stock=payload.stock,
         featured=payload.featured,
+        special=payload.special,
         sort=int(max_sort) + 1,
     )
     session.add(product)
@@ -511,7 +548,11 @@ async def create_product(
             session.add(ProductAddon(product_id=product.id, addon_id=addon_id))
     await session.commit()
 
-    return next(p for p in await _admin_products(session) if p["id"] == product.id)
+    return next(
+        p
+        for p in await _admin_products(session, include_deleted=True)
+        if p["id"] == product.id
+    )
 
 
 @router.put("/products/{product_id}")
@@ -543,6 +584,7 @@ async def update_product(
     product.available = payload.available
     product.stock = payload.stock
     product.featured = payload.featured
+    product.special = payload.special
 
     await session.execute(
         delete(ProductAddon).where(ProductAddon.product_id == product_id)
@@ -563,7 +605,11 @@ async def update_product(
             session.add(ProductAddon(product_id=product_id, addon_id=addon_id))
     await session.commit()
 
-    return next(p for p in await _admin_products(session) if p["id"] == product_id)
+    return next(
+        p
+        for p in await _admin_products(session, include_deleted=True)
+        if p["id"] == product_id
+    )
 
 
 @router.patch("/products/{product_id}")
@@ -596,14 +642,27 @@ async def patch_product(
 async def delete_product(
     product_id: int, session: AsyncSession = Depends(get_session)
 ):
+    """Exclusão lógica: o produto sai do cardápio e do painel, sem apagar vendas."""
+    product = await session.get(Product, product_id)
+    if product is None or product.deleted_at is not None:
+        raise HTTPException(404, "Produto não encontrado.")
+    # Valor Python (não `func.now()`): expressões SQL em atribuições de coluna
+    # ficam "expiradas" após o flush e exigem refresh assíncrono ao serem lidas.
+    product.deleted_at = datetime.now(timezone.utc)
+    await session.commit()
+    return {"id": product_id, "deleted_at": _to_iso(product.deleted_at)}
+
+
+@router.post("/products/{product_id}/restore")
+async def restore_product(
+    product_id: int, session: AsyncSession = Depends(get_session)
+):
     product = await session.get(Product, product_id)
     if product is None:
         raise HTTPException(404, "Produto não encontrado.")
-    # As FKs de product_addons (CASCADE) e order_items (SET NULL) tratam as
-    # referências no banco; o ORM não deve tentar apagá-las/atualizá-las.
-    await session.delete(product)
+    product.deleted_at = None
     await session.commit()
-    return {"id": product_id}
+    return {"id": product_id, "deleted_at": None}
 
 
 # ------------------------------------------------------------------- adicionais
@@ -683,26 +742,43 @@ async def delete_addon(
 # ------------------------------------------------------------------------ pedidos
 @router.get("/orders")
 async def admin_orders(
-    status: str = "open", session: AsyncSession = Depends(get_session)
+    status: str = "open",
+    hidden: str = "visible",
+    session: AsyncSession = Depends(get_session),
 ):
     view = status if status in ORDER_VIEWS else "open"
     target = ORDER_VIEWS[view]
+    hidden = hidden if hidden in {"visible", "hidden", "all"} else "visible"
+
+    conditions = [Order.status == target]
+    if hidden == "hidden":
+        conditions.append(Order.hidden_from_orders.is_(True))
+    elif hidden != "all":
+        conditions.append(Order.hidden_from_orders.is_(False))
 
     order_by = Order.id.asc() if view == "open" else Order.id.desc()
     orders = (
         await session.scalars(
-            select(Order).where(Order.status == target).order_by(order_by).limit(100)
+            select(Order).where(*conditions).order_by(order_by).limit(100)
         )
     ).all()
 
+    # A contagem de cada aba mostra só os pedidos visíveis; os excluídos da aba
+    # ficam em `hidden_counts` para o botão "Mostrar excluídos".
     counts = {"open": 0, "done": 0, "canceled": 0}
+    hidden_counts = {"open": 0, "done": 0, "canceled": 0}
     status_to_view = {value: key for key, value in ORDER_VIEWS.items()}
-    for order_status, total in (
-        await session.execute(select(Order.status, func.count()).group_by(Order.status))
+    for order_status, is_hidden, total in (
+        await session.execute(
+            select(Order.status, Order.hidden_from_orders, func.count()).group_by(
+                Order.status, Order.hidden_from_orders
+            )
+        )
     ).all():
         key = status_to_view.get(order_status)
         if key:
-            counts[key] = int(total)
+            target_counts = hidden_counts if is_hidden else counts
+            target_counts[key] = int(total)
 
     items_by_order: dict[int, list[dict]] = defaultdict(list)
     if orders:
@@ -745,6 +821,7 @@ async def admin_orders(
 
     return {
         "counts": counts,
+        "hidden_counts": hidden_counts,
         "orders": [
             {
                 "id": order.id,
@@ -755,6 +832,8 @@ async def admin_orders(
                 "payment_status": order.payment_status,
                 "total_cents": order.total_cents,
                 "cancel_loss": order.cancel_loss,
+                "report_excluded": order.report_excluded,
+                "hidden_from_orders": order.hidden_from_orders,
                 "delivery_type": order.delivery_type,
                 "delivery_at": _to_iso(order.delivery_at),
                 "delivery_address": order.delivery_address,
@@ -833,10 +912,114 @@ async def update_order_status(
                     product.stock -= qty
         order.status = payload.status
         order.cancel_loss = False
+        # Ao reabrir, o pedido volta a aparecer na aba Pedidos.
+        order.hidden_from_orders = False
 
     await session.commit()
     await orders_ws.publish({"type": "order_updated", "order_id": order.id})
     return {"id": order.id, "status": order.status}
+
+
+@router.patch("/orders/{order_id}/report")
+async def set_order_report_exclusion(
+    order_id: int,
+    payload: ReportExcludedIn,
+    session: AsyncSession = Depends(get_session),
+):
+    """Esconde (ou volta a mostrar) um pedido na planilha administrativa."""
+    order = await session.get(Order, order_id)
+    if order is None:
+        raise HTTPException(404, "Pedido não encontrado.")
+    order.report_excluded = payload.excluded
+    await session.execute(
+        update(OrderItem)
+        .where(OrderItem.order_id == order_id)
+        .values(report_excluded=payload.excluded)
+    )
+    await session.commit()
+    await orders_ws.publish({"type": "order_updated", "order_id": order_id})
+    return {"id": order_id, "report_excluded": payload.excluded}
+
+
+@router.post("/orders/report-exclude-all")
+async def exclude_orders_from_report(
+    payload: BulkReportIn, session: AsyncSession = Depends(get_session)
+):
+    """Esconde da planilha todos os pedidos concluídos ou cancelados."""
+    ids = list(
+        (
+            await session.scalars(
+                select(Order.id).where(
+                    Order.status == payload.status,
+                    Order.report_excluded.is_(False),
+                )
+            )
+        ).all()
+    )
+    if ids:
+        await session.execute(
+            update(Order).where(Order.id.in_(ids)).values(report_excluded=True)
+        )
+        await session.execute(
+            update(OrderItem)
+            .where(OrderItem.order_id.in_(ids))
+            .values(report_excluded=True)
+        )
+    await session.commit()
+    for order_id in ids:
+        await orders_ws.publish({"type": "order_updated", "order_id": order_id})
+    return {"updated": len(ids), "status": payload.status}
+
+
+@router.patch("/orders/{order_id}/tab")
+async def set_order_tab_exclusion(
+    order_id: int,
+    payload: OrdersHiddenIn,
+    session: AsyncSession = Depends(get_session),
+):
+    """Esconde (ou volta a mostrar) um pedido apenas na aba Pedidos.
+
+    A planilha/relatório administrativo continua mostrando o pedido normalmente.
+    """
+    order = await session.get(Order, order_id)
+    if order is None:
+        raise HTTPException(404, "Pedido não encontrado.")
+    if payload.hidden and order.status not in {"concluido", "cancelado"}:
+        raise HTTPException(
+            409, "Só é possível excluir da aba Pedidos pedidos concluídos ou cancelados."
+        )
+    order.hidden_from_orders = payload.hidden
+    await session.commit()
+    await orders_ws.publish({"type": "order_updated", "order_id": order_id})
+    return {"id": order_id, "hidden_from_orders": payload.hidden}
+
+
+@router.post("/orders/tab-exclude-all")
+async def exclude_orders_from_tab(
+    payload: BulkOrdersHiddenIn, session: AsyncSession = Depends(get_session)
+):
+    """Esconde (ou restaura) todos os pedidos de um status na aba Pedidos."""
+    current = payload.hidden
+    ids = list(
+        (
+            await session.scalars(
+                select(Order.id).where(
+                    Order.status == payload.status,
+                    Order.hidden_from_orders.is_(not current),
+                )
+            )
+        ).all()
+    )
+    if ids:
+        await session.execute(
+            update(Order)
+            .where(Order.id.in_(ids))
+            .values(hidden_from_orders=current)
+        )
+    await session.commit()
+    for order_id in ids:
+        await orders_ws.publish({"type": "order_updated", "order_id": order_id})
+    return {"updated": len(ids), "status": payload.status, "hidden": current}
 
 
 @router.get("/sales")
@@ -845,10 +1028,11 @@ async def admin_sales(session: AsyncSession = Depends(get_session)):
         await session.scalars(
             select(Order)
             .where(
+                Order.report_excluded.is_(False),
                 or_(
                     Order.status == "concluido",
                     and_(Order.status == "cancelado", Order.cancel_loss.is_(True)),
-                )
+                ),
             )
             .order_by(Order.id.desc())
             .limit(5000)
@@ -914,6 +1098,117 @@ async def admin_sales(session: AsyncSession = Depends(get_session)):
             for order in orders
         ]
     }
+
+
+# ----------------------------------------------------------------------- carrossel
+def _carousel_payload(slide: CarouselImage) -> dict:
+    return {
+        "id": slide.id,
+        "carousel": slide.carousel,
+        "image": slide.image,
+        "caption": slide.caption,
+        "sort": slide.sort,
+        "active": slide.active,
+        "created_at": _to_iso(slide.created_at),
+    }
+
+
+@router.get("/carousel")
+async def admin_carousel(
+    carousel: str = "hero", session: AsyncSession = Depends(get_session)
+):
+    if carousel not in {"hero", "specials"}:
+        raise HTTPException(400, "Carrossel inválido.")
+    slides = (
+        await session.scalars(
+            select(CarouselImage)
+            .where(CarouselImage.carousel == carousel)
+            .order_by(CarouselImage.sort, CarouselImage.id)
+        )
+    ).all()
+    return [_carousel_payload(slide) for slide in slides]
+
+
+@router.post("/carousel", status_code=201)
+async def create_carousel_image(
+    payload: CarouselIn, session: AsyncSession = Depends(get_session)
+):
+    image = await _validate_image(payload.image)
+    if image is None:
+        raise HTTPException(400, "Escolha a imagem do slide.")
+    if payload.carousel == "hero":
+        await _validate_carousel_dimensions(image)
+    sort = payload.sort
+    if sort is None:
+        sort = int(
+            await session.scalar(
+                select(func.coalesce(func.max(CarouselImage.sort), -1)).where(
+                    CarouselImage.carousel == payload.carousel
+                )
+            )
+        ) + 1
+    slide = CarouselImage(
+        carousel=payload.carousel,
+        image=image,
+        caption=(payload.caption or "").strip() or None,
+        sort=sort,
+        active=payload.active,
+    )
+    session.add(slide)
+    await session.commit()
+    await session.refresh(slide)
+    return _carousel_payload(slide)
+
+
+@router.put("/carousel/{slide_id}")
+async def update_carousel_image(
+    slide_id: int,
+    payload: CarouselPatchIn,
+    session: AsyncSession = Depends(get_session),
+):
+    slide = await session.get(CarouselImage, slide_id)
+    if slide is None:
+        raise HTTPException(404, "Slide não encontrado.")
+    fields = payload.model_fields_set
+    if not fields:
+        raise HTTPException(400, "Dados inválidos.")
+    old_carousel = slide.carousel
+    target_carousel = (
+        payload.carousel
+        if "carousel" in fields and payload.carousel is not None
+        else old_carousel
+    )
+    image_changed = "image" in fields and payload.image is not None
+    if "carousel" in fields and payload.carousel is not None:
+        slide.carousel = payload.carousel
+    if image_changed:
+        image = await _validate_image(payload.image)
+        if image is None:
+            raise HTTPException(400, "Escolha a imagem do slide.")
+        slide.image = image
+    if "caption" in fields:
+        slide.caption = (payload.caption or "").strip() or None
+    if "sort" in fields and payload.sort is not None:
+        slide.sort = payload.sort
+    if "active" in fields and payload.active is not None:
+        slide.active = payload.active
+    if target_carousel == "hero" and (image_changed or old_carousel != "hero"):
+        await _validate_carousel_dimensions(slide.image)
+    await session.commit()
+    await session.refresh(slide)
+    return _carousel_payload(slide)
+
+
+@router.delete("/carousel/{slide_id}")
+async def delete_carousel_image(
+    slide_id: int, session: AsyncSession = Depends(get_session)
+):
+    slide = await session.get(CarouselImage, slide_id)
+    if slide is None:
+        raise HTTPException(404, "Slide não encontrado.")
+    await session.delete(slide)
+    await session.commit()
+    return {"id": slide_id}
 
 
 # ------------------------------------------------------------------------ uploads

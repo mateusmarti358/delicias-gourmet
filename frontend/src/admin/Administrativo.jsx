@@ -141,6 +141,8 @@ function makeSeries(lines, kind, val, preset, from, to) {
 export default function Administrativo({ onAuthError }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
   const [preset, setPreset] = useState("30");
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
   const [status, setStatus] = useState("all"); const [cat, setCat] = useState("all"); const [prod, setProd] = useState("all");
@@ -155,6 +157,11 @@ export default function Administrativo({ onAuthError }) {
   const load = useCallback(() => api("/sales").then(d => { setData(d); setError(""); })
     .catch(e => (e.status === 401 ? onAuthError() : setError(e.message))), [onAuthError]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const { products, categories } = useMemo(() => {
     const items = (data?.orders || []).flatMap(o => o.items);
@@ -225,6 +232,17 @@ export default function Administrativo({ onAuthError }) {
 
   const sortBy = c => setSort(s => ({ k: c.k, dir: s.k === c.k && s.dir === "desc" ? "asc" : "desc" }));
 
+  async function excludeOrder(id) {
+    if (!window.confirm(`Excluir o pedido #${id} da planilha? Ele continuará visível na aba Pedidos.`)) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/orders/${id}/report`, { method: "PATCH", body: { excluded: true } });
+      setNotice(`Pedido #${id} excluído da planilha.`);
+      await load();
+    } catch (e) { e.status === 401 ? onAuthError() : setError(e.message); }
+    setBusy(false);
+  }
+
   return (
     <>
       <h1 className="title">Administrativo</h1>
@@ -251,6 +269,7 @@ export default function Administrativo({ onAuthError }) {
         <button type="button" className="link" onClick={load}>Atualizar dados</button>
       </section>
       {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="success" role="status">{notice}</p>}
 
       <div className="adm">
         <section className="panel sheet-panel" aria-label="Planilha de pedidos">
@@ -269,16 +288,28 @@ export default function Administrativo({ onAuthError }) {
               <div className="sheet" tabIndex={0} role="region" aria-label="Tabela de pedidos, role para ver mais">
                 <table>
                   <thead>
-                    <tr>{cols.map(c => (
-                      <th key={c.k} scope="col" className={c.type === "money" || c.type === "num" ? "num" : ""} aria-sort={sort.k === c.k ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-                        <button type="button" onClick={() => sortBy(c)}>{c.label}<span aria-hidden="true">{sort.k === c.k ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}</span></button>
-                      </th>
-                    ))}</tr>
+                    <tr>
+                      {cols.map(c => (
+                        <th key={c.k} scope="col" className={c.type === "money" || c.type === "num" ? "num" : ""} aria-sort={sort.k === c.k ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+                          <button type="button" onClick={() => sortBy(c)}>{c.label}<span aria-hidden="true">{sort.k === c.k ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}</span></button>
+                        </th>
+                      ))}
+                      {view === "order" && <th scope="col" className="actions-cell">Ações</th>}
+                    </tr>
                   </thead>
-                  <tbody>{sorted.slice(0, shown).map(r => <tr key={r.key}>{cols.map(c => <Cell key={c.k} r={r} c={c} />)}</tr>)}</tbody>
+                  <tbody>{sorted.slice(0, shown).map(r => (
+                    <tr key={r.key}>
+                      {cols.map(c => <Cell key={c.k} r={r} c={c} />)}
+                      {view === "order" && <td className="actions-cell">
+                        <button type="button" className="link danger" disabled={busy} onClick={() => excludeOrder(r.orderId)}>Excluir</button>
+                      </td>}
+                    </tr>
+                  ))}</tbody>
                   <tfoot>
                     <tr>{cols.map((c, i) => i === 0 ? <td key={c.k}>Total</td> : totals[c.k] !== undefined
-                      ? <td key={c.k} className="num">{c.type === "money" ? money(totals[c.k]) : num(totals[c.k])}</td> : <td key={c.k} />)}</tr>
+                      ? <td key={c.k} className="num">{c.type === "money" ? money(totals[c.k]) : num(totals[c.k])}</td> : <td key={c.k} />)}
+                      {view === "order" && <td className="actions-cell" />}
+                    </tr>
                   </tfoot>
                 </table>
               </div>

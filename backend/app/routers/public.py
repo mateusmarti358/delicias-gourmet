@@ -22,6 +22,7 @@ from ..database import get_session
 from ..pagbank import create_pix_charge
 from ..models import (
     Addon,
+    CarouselImage,
     Category,
     Order,
     OrderItem,
@@ -58,12 +59,40 @@ async def list_categories(session: AsyncSession = Depends(get_session)):
     ]
 
 
+@router.get("/carousel")
+async def list_carousel(
+    carousel: str = "hero", session: AsyncSession = Depends(get_session)
+):
+    """Slides ativos do carrossel, na ordem definida no painel."""
+    if carousel not in {"hero", "specials"}:
+        raise HTTPException(400, "Carrossel inválido.")
+    slides = (
+        await session.scalars(
+            select(CarouselImage)
+            .where(
+                CarouselImage.carousel == carousel,
+                CarouselImage.active.is_(True),
+            )
+            .order_by(CarouselImage.sort, CarouselImage.id)
+        )
+    ).all()
+    return [
+        {
+            "id": slide.id,
+            "image": slide.image,
+            "caption": slide.caption,
+        }
+        for slide in slides
+    ]
+
+
 @router.get("/products")
 async def list_products(session: AsyncSession = Depends(get_session)):
     """Cardápio público: só disponíveis, sem custo e sem estoque zerado."""
     result = await session.scalars(
         select(Product)
         .where(
+            Product.deleted_at.is_(None),
             Product.available.is_(True),
             or_(Product.stock.is_(None), Product.stock > 0),
         )
@@ -103,6 +132,7 @@ async def list_products(session: AsyncSession = Depends(get_session)):
             "price_cents": product.price_cents,
             "image": product.image,
             "featured": product.featured,
+            "special": product.special,
             "addons": addons_by_product.get(product.id, []),
         }
         for product in products
@@ -182,7 +212,11 @@ async def create_order(
 
         for item in payload.items:
             product = products.get(item.product_id)
-            if product is None or not product.available:
+            if (
+                product is None
+                or not product.available
+                or product.deleted_at is not None
+            ):
                 raise HTTPException(400, "Um dos produtos não está mais disponível.")
 
             addon_ids = list(dict.fromkeys(item.addon_ids))

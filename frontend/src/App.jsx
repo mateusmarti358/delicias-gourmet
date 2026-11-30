@@ -226,10 +226,160 @@ function Menu({ products, categories, onAdd }) {
   });
 }
 
-function Home({ products, categories, loadError, onPick }) {
+const SLIDE_MS = 6000;
+const FALLBACK_ACCENT = "#c8a15e";
+
+// Extrai a cor predominante da foto (ignorando fundos brancos e pretos) para
+// pintar o gradiente abaixo do carrossel. O resultado fica em cache por foto.
+const accentCache = new Map();
+
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l * 100];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [h * 60, s * 100, l * 100];
+}
+
+function accentFromImage(src) {
+  if (accentCache.has(src)) return Promise.resolve(accentCache.get(src));
+  return new Promise(resolve => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      try {
+        const size = 28;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, size, size);
+        const { data } = ctx.getImageData(0, 0, size, size);
+        const buckets = new Map();
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+          if (a < 200) continue;
+          // Fundos brancos/quase pretos não representam a foto.
+          if (r > 238 && g > 238 && b > 238) continue;
+          if (r < 16 && g < 16 && b < 16) continue;
+          const key = (r >> 5) * 1024 + (g >> 5) * 32 + (b >> 5);
+          const bucket = buckets.get(key);
+          if (bucket) {
+            bucket.n += 1; bucket.r += r; bucket.g += g; bucket.b += b;
+          } else {
+            buckets.set(key, { n: 1, r, g, b });
+          }
+        }
+        let best = null;
+        for (const bucket of buckets.values()) {
+          if (!best || bucket.n > best.n) best = bucket;
+        }
+        if (!best) {
+          accentCache.set(src, FALLBACK_ACCENT);
+          resolve(FALLBACK_ACCENT);
+          return;
+        }
+        const [h, s, l] = rgbToHsl(best.r / best.n, best.g / best.n, best.b / best.n);
+        // Mantém o tom da foto, mas garante contraste com o fundo escuro.
+        const color = `hsl(${Math.round(h)} ${Math.round(Math.min(85, Math.max(38, s)))}% ${Math.round(Math.min(64, Math.max(42, l)))}%)`;
+        accentCache.set(src, color);
+        resolve(color);
+      } catch {
+        accentCache.set(src, FALLBACK_ACCENT);
+        resolve(FALLBACK_ACCENT);
+      }
+    };
+    img.onerror = () => {
+      accentCache.set(src, FALLBACK_ACCENT);
+      resolve(FALLBACK_ACCENT);
+    };
+    img.src = src;
+  });
+}
+
+function HeroCarousel({ slides }) {
+  // `previous` mantém a foto antiga deslizando para a direita enquanto a nova
+  // entra pela esquerda, como um carrossel girando.
+  const [{ index, previous }, setPosition] = useState({ index: 0, previous: null });
+  const [accent, setAccent] = useState(FALLBACK_ACCENT);
+  useEffect(() => {
+    if (previous === null) return;
+    const timer = setTimeout(() => {
+      setPosition(pos => (pos.previous === previous ? { ...pos, previous: null } : pos));
+    }, 850);
+    return () => clearTimeout(timer);
+  }, [previous]);
+  useEffect(() => {
+    const slide = slides[index];
+    if (!slide) return;
+    let alive = true;
+    accentFromImage(`/assets/${slide.image}`).then(color => {
+      if (alive) setAccent(color);
+    });
+    return () => { alive = false; };
+  }, [slides, index]);
+  if (!slides.length) return null;
+  const goTo = next => setPosition(pos => (
+    next === pos.index ? pos : { index: next, previous: pos.index }
+  ));
+  return (
+    <section className="hero" aria-label="Destaques da Delícias Gourmet"
+      style={{ "--hero-accent": accent }}>
+      <div className="hero-slides">
+        {slides.map((slide, i) => {
+          const position = i === index ? "active" : i === previous ? "leaving" : "waiting";
+          return (
+            <img key={slide.id} className={`slide ${position}`}
+              src={`/assets/${slide.image}`} alt={i === index ? (slide.caption || "") : ""}
+              loading={i === index ? "eager" : "lazy"} />
+          );
+        })}
+      </div>
+      <p className="hero-caption">{slides[index].caption || "Doces e salgados feitos na hora, com a qualidade de sempre."}</p>
+      {slides.length > 1 && <div className="carousel-dots" role="group" aria-label="Escolher slide">
+        {slides.map((slide, i) => (
+          <button key={slide.id} type="button" className={"dot" + (i === index ? " active" : "")}
+            aria-label={`Ir para o slide ${i + 1}`} aria-current={i === index ? "true" : undefined}
+            onClick={() => goTo(i)}>
+            {i === index && <span key={index} className="dot-fill"
+              style={{ animationDuration: `${SLIDE_MS}ms` }}
+              onAnimationEnd={() => setPosition(pos => ({
+                index: (pos.index + 1) % slides.length,
+                previous: pos.index,
+              }))} />}
+          </button>
+        ))}
+      </div>}
+    </section>
+  );
+}
+
+function SpecialsCarousel({ slides }) {
+  if (!slides.length) return null;
+  return (
+    <section className="section container specials" aria-label="Especiais">
+      <h2>Especiais</h2>
+      <div className="carousel">
+        {slides.map(slide => <img key={slide.id} src={`/assets/${slide.image}`} alt={slide.caption || "Especial do dia"} loading="lazy" />)}
+      </div>
+    </section>
+  );
+}
+
+function Home({ products, categories, loadError, onPick, heroSlides, specialSlides }) {
   const featured = products.filter(p => p.featured);
   return (
     <main id="inicio">
+      <section className="hero-heading" aria-label="Delícias Gourmet">
+        <h1>Delícias Gourmet</h1>
+      </section>
+      <HeroCarousel slides={heroSlides} />
       {featured.length > 0 && (
         <section className="section container" id="destaques">
           <h2>Destaques</h2>
@@ -238,6 +388,7 @@ function Home({ products, categories, loadError, onPick }) {
           </div>
         </section>
       )}
+      <SpecialsCarousel slides={specialSlides} />
 
       <section className="section container" id="cardapio">
         <div className="title-lines" aria-hidden="true"><span /><span /><span /></div>
@@ -275,6 +426,8 @@ export default function App() {
   const { pathname } = useLocation();
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [heroSlides, setHeroSlides] = useState([]);
+  const [specialSlides, setSpecialSlides] = useState([]);
   const [loadError, setLoadError] = useState(false);
   const [lines, setLines] = useState([]);
   const [picking, setPicking] = useState(null);
@@ -284,11 +437,17 @@ export default function App() {
   const byId = useMemo(() => Object.fromEntries(products.map(p => [p.id, p])), [products]);
 
   useEffect(() => {
+    const slides = key => fetch(`/api/carousel?carousel=${key}`)
+      .then(r => (r.ok ? r.json() : [])).catch(() => []);
     Promise.all([
       fetch("/api/products").then(r => (r.ok ? r.json() : Promise.reject())),
       fetch("/api/categories").then(r => (r.ok ? r.json() : [])).catch(() => []),
+      slides("hero"),
+      slides("specials"),
     ])
-      .then(([menu, cats]) => {
+      .then(([menu, cats, hero, specials]) => {
+        setHeroSlides(hero);
+        setSpecialSlides(specials);
         setProducts(menu);
         // Se a rota de categorias falhar, ainda agrupa o cardápio pelos dados
         // que vieram em cada produto.
@@ -346,7 +505,7 @@ export default function App() {
       </header>
 
       <Routes>
-        <Route path="/" element={<Home products={products} categories={categories} loadError={loadError} onPick={onPick} />} />
+        <Route path="/" element={<Home products={products} categories={categories} loadError={loadError} onPick={onPick} heroSlides={heroSlides} specialSlides={specialSlides} />} />
         <Route path="/carrinho" element={<CartPage lines={lines} setLines={setLines} byId={byId} onSent={() => setLines([])} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -75,10 +75,17 @@ class Product(Base):
     # NULL = produto sem controle de estoque.
     stock: Mapped[int | None] = mapped_column(Integer)
     featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Marca opcional usada no painel (ex.: destacar no seletor do carrossel).
+    special: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=func.false()
+    )
     sort: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # Preenchido ao excluir no painel: o produto sai do cardápio, mas o
+    # histórico de pedidos (nome/preço salvos no item) continua intacto.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     order_items: Mapped[list["OrderItem"]] = relationship(
         back_populates="product", passive_deletes=True
@@ -151,6 +158,16 @@ class Order(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Pedido oculto da planilha/relatório; continua visível na aba Pedidos.
+    report_excluded: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=func.false()
+    )
+    # Pedido oculto apenas da aba Pedidos (concluídos/cancelados); continua
+    # aparecendo normalmente na planilha/relatório administrativo.
+    hidden_from_orders: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=func.false()
+    )
 
     items: Mapped[list["OrderItem"]] = relationship(
         back_populates="order", cascade="all, delete-orphan"
@@ -177,6 +194,9 @@ class OrderItem(Base):
     unit_price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     unit_cost_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     note: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    report_excluded: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=func.false()
+    )
 
     order: Mapped[Order] = relationship(back_populates="items")
     product: Mapped[Product | None] = relationship(back_populates="order_items")
@@ -222,4 +242,26 @@ class BusinessHour(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+
+class CarouselImage(Base):
+    """Slide do carrossel (`hero` na home, `specials` em destaques)."""
+
+    __tablename__ = "carousel_images"
+    __table_args__ = (
+        CheckConstraint(
+            "carousel IN ('hero', 'specials')", name="ck_carousel_images_carousel"
+        ),
+        Index("ix_carousel_images_order", "carousel", "active", "sort", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    carousel: Mapped[str] = mapped_column(String(16), nullable=False)
+    image: Mapped[str] = mapped_column(String(255), nullable=False)
+    caption: Mapped[str | None] = mapped_column(String(120))
+    sort: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )

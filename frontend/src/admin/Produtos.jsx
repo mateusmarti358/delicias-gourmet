@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, money, toCents, fromCents, uploadImage } from "./api.js";
 
-const BLANK = { name: "", category_id: "", price: "", cost: "0,00", track: false, stock: "0", available: true, featured: false, addons: [], image: "" };
+const BLANK = { name: "", category_id: "", price: "", cost: "0,00", track: false, stock: "0", available: true, featured: false, special: false, addons: [], image: "" };
 const toForm = p => ({
   name: p.name, category_id: String(p.category_id), price: fromCents(p.price_cents), cost: fromCents(p.cost_cents),
   track: p.stock !== null, stock: String(p.stock ?? 0), available: p.available, featured: !!p.featured,
+  special: !!p.special,
   addons: (p.addons || []).map(a => ({ addon_id: a.addon_id, price_cents: a.price_cents, cost_cents: a.cost_cents, priced: a.priced })),
   image: p.image,
 });
@@ -210,12 +211,16 @@ function AddonPicker({ productName, addons, setAddons, selected, setSelected, su
   );
 }
 
-function Card({ p, active, onEdit }) {
+function Card({ p, active, onEdit, onDelete, onRestore }) {
+  const hidden = !!p.deleted_at;
   return (
-    <article className={"pcard" + (active ? " active" : "") + (p.available ? "" : " off")}>
+    <article className={"pcard" + (active ? " active" : "") + (p.available ? "" : " off") + (hidden ? " hidden-product" : "")}>
+      {hidden
+        ? <button type="button" className="remove" onClick={() => onRestore(p)} style={{ color: "#1f6b2f" }}>RESTORE</button>
+        : <button type="button" className="remove" aria-label={`Excluir ${p.name}`} onClick={() => onDelete(p)}>EXCLUIR</button>}
       <img src={`/assets/${p.image}`} alt="" />
       <div className="pcard-cap">
-        <div><strong>{p.name}</strong><span>{money(p.price_cents)}</span></div>
+        <div><strong>{p.name}{hidden ? " (oculto)" : ""}</strong><span>{money(p.price_cents)}</span></div>
         <button type="button" className="edit" aria-label={`Editar ${p.name}`} aria-pressed={active} onClick={onEdit}>EDITAR</button>
       </div>
     </article>
@@ -226,6 +231,7 @@ export default function Produtos({ onAuthError }) {
   const [products, setProducts] = useState(null);
   const [addons, setAddons] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [showHidden, setShowHidden] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [sel, setSel] = useState(null);          // id | "new" | null
   const [form, setForm] = useState(BLANK);
@@ -236,9 +242,12 @@ export default function Produtos({ onAuthError }) {
   const fail = e => (e.status === 401 ? onAuthError() : setStatus({ busy: false, error: e.message, ok: "" }));
 
   useEffect(() => {
-    Promise.all([api("/products"), api("/addons"), api("/categories")])
+    Promise.all([
+      api(`/products${showHidden ? "?include_deleted=true" : ""}`),
+      api("/addons"), api("/categories"),
+    ])
       .then(([p, a, c]) => { setProducts(p); setAddons(a); setCategories(c); }).catch(fail);
-  }, []);
+  }, [showHidden]);
 
   const dirty = !same(form, base);
   const guard = () => !dirty || window.confirm("Você tem alterações não salvas. Descartar?");
@@ -291,6 +300,7 @@ export default function Produtos({ onAuthError }) {
       stock,
       available: form.available,
       featured: form.featured,
+      special: form.special,
       addons: form.addons,
       addonIds: form.addons.map(a => a.addon_id),
       image: form.image,
@@ -314,6 +324,30 @@ export default function Produtos({ onAuthError }) {
     setForm(strip); setBase(strip);
   };
 
+  async function removeProduct(p) {
+    if (!window.confirm(`Ocultar "${p.name}" do cardápio? O histórico de vendas será mantido.`)) return;
+    setStatus({ busy: true, error: "", ok: "" });
+    try {
+      const saved = await api(`/products/${p.id}`, { method: "DELETE" });
+      // Mantém o card em memória quando "Mostrar excluídos" está ativo, para
+      // que o botão RESTORE fique disponível sem recarregar a página.
+      setProducts(ps => ps
+        .map(x => (x.id === p.id ? { ...x, deleted_at: saved.deleted_at } : x))
+        .filter(x => showHidden || !x.deleted_at));
+      if (sel === p.id) { setSel(null); setForm(BLANK); setBase(BLANK); }
+      setStatus({ busy: false, error: "", ok: `${p.name} oculto do cardápio.` });
+    } catch (err) { fail(err); }
+  }
+
+  async function restoreProduct(p) {
+    setStatus({ busy: true, error: "", ok: "" });
+    try {
+      const saved = await api(`/products/${p.id}/restore`, { method: "POST" });
+      setProducts(ps => ps.map(x => (x.id === p.id ? { ...x, deleted_at: saved.deleted_at } : x)));
+      setStatus({ busy: false, error: "", ok: `${p.name} voltou ao cardápio.` });
+    } catch (err) { fail(err); }
+  }
+
   const chosen = form.addons.map(link => {
     const a = addons.find(x => x.id === link.addon_id);
     return a ? { ...a, price_cents: link.price_cents, cost_cents: link.cost_cents, priced: link.priced } : null;
@@ -335,11 +369,12 @@ export default function Produtos({ onAuthError }) {
       <section className="panel big" aria-label="Produtos">
         {!products ? <p className="muted">Carregando...</p> : (
           <>
-            <div className="pgrid">{products.map(p => <Card key={p.id} p={p} active={p.id === sel} onEdit={() => edit(p)} />)}</div>
+            <div className="pgrid">{products.map(p => <Card key={p.id} p={p} active={p.id === sel} onEdit={() => edit(p)} onDelete={removeProduct} onRestore={restoreProduct} />)}</div>
 
             {sel === null ? (
               <div className="empty">
-                <p className="muted">Escolha um produto em “Editar” para alterar preço, adicionais e estoque.</p>
+                <p className="muted">Escolha um produto em “Editar” para alterar preço, adicionais e estoque. “Excluir” esconde o produto sem apagar as vendas.</p>
+                <button type="button" className="link" onClick={() => setShowHidden(v => !v)}>{showHidden ? "Ocultar excluídos" : "Mostrar excluídos"}</button>
                 <button type="button" className="gold" onClick={startNew}>ADICIONAR PRODUTO <b aria-hidden="true">+</b></button>
               </div>
             ) : (
@@ -403,6 +438,7 @@ export default function Produtos({ onAuthError }) {
                     ) : <p className="muted">Sem controle: o produto aparece enquanto estiver disponível.</p>}
                     <label className="switch"><input type="checkbox" role="switch" checked={form.available} onChange={set("available")} /><span>{form.available ? "Disponível no cardápio" : "Indisponível no cardápio"}</span></label>
                     <label className="switch"><input type="checkbox" role="switch" checked={form.featured} onChange={set("featured")} /><span>{form.featured ? "Em destaque na página inicial" : "Sem destaque"}</span></label>
+                    <label className="switch"><input type="checkbox" role="switch" checked={form.special} onChange={set("special")} /><span>{form.special ? "Produto especial" : "Produto comum"}</span></label>
                   </div>
 
                   <dl className="numbers">
